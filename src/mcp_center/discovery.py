@@ -14,6 +14,7 @@ except ImportError:
     yaml = None
 
 from .models import DiscoveryResult, MCPServer, ScanFile, Source
+from .platform_support import config_dir
 
 
 def _strip_jsonc(text: str) -> str:
@@ -220,37 +221,43 @@ def _named_servers(data: dict[str, Any], mode: str) -> list[tuple[str, dict[str,
     return results
 
 
-def candidate_configs() -> list[tuple[str, Path, str]]:
-    home = Path.home()
-    appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
-    cwd = Path.cwd()
+def candidate_configs(
+    home: Path | None = None,
+    appdata: Path | None = None,
+    cwd: Path | None = None,
+) -> list[tuple[str, Path, str]]:
+    home_path = (home or Path.home()).expanduser()
+    appdata_path = appdata or config_dir(home_path)
+    cwd_path = cwd or Path.cwd()
     entries: list[tuple[str, Path, str]] = [
-        ("codex", home / ".codex" / "config.toml", "mcp_servers"),
-        ("claude", home / ".claude.json", "claude_code"),
-        ("claude", home / ".claude" / "mcp.json", "mcp_servers"),
-        ("claude_desktop", appdata / "Claude" / "claude_desktop_config.json", "mcp_servers"),
-        ("cursor", home / ".cursor" / "mcp.json", "mcp_servers"),
-        ("cursor", appdata / "Cursor" / "User" / "mcp.json", "mcp_servers"),
-        ("vscode", home / ".vscode" / "mcp.json", "mcp_servers"),
-        ("vscode", appdata / "Code" / "User" / "mcp.json", "mcp_servers"),
-        ("windsurf", home / ".codeium" / "windsurf" / "mcp_config.json", "mcp_servers"),
-        ("windsurf", appdata / "Windsurf" / "User" / "mcp_config.json", "mcp_servers"),
-        ("gemini", home / ".gemini" / "settings.json", "mcp_servers"),
-        ("copilot", home / ".mcp.json", "mcp_servers"),
-        ("opencode", home / ".config" / "opencode" / "opencode.json", "opencode"),
-        ("opencode", appdata / "opencode" / "opencode.json", "opencode"),
-        ("hermes", home / ".hermes" / "config.yaml", "mcp_servers"),
-        ("grokbuild", home / ".grok" / "config.toml", "mcp_servers"),
-        ("mcode", home / ".minimax" / "mcp.json", "mcp_servers"),
-        ("pi", home / ".pi" / "agent" / "mcp.json", "mcp_servers"),
-        ("copilot", cwd / ".mcp.json", "mcp_servers"),
-        ("cursor", cwd / ".cursor" / "mcp.json", "mcp_servers"),
-        ("vscode", cwd / ".vscode" / "mcp.json", "mcp_servers"),
+        ("codex", home_path / ".codex" / "config.toml", "mcp_servers"),
+        ("claude", home_path / ".claude.json", "claude_code"),
+        ("claude", home_path / ".claude" / "mcp.json", "mcp_servers"),
+        ("claude_desktop", appdata_path / "Claude" / "claude_desktop_config.json", "mcp_servers"),
+        ("cursor", home_path / ".cursor" / "mcp.json", "mcp_servers"),
+        ("cursor", appdata_path / "Cursor" / "User" / "mcp.json", "mcp_servers"),
+        ("vscode", home_path / ".vscode" / "mcp.json", "mcp_servers"),
+        ("vscode", appdata_path / "Code" / "User" / "mcp.json", "mcp_servers"),
+        ("windsurf", home_path / ".codeium" / "windsurf" / "mcp_config.json", "mcp_servers"),
+        ("windsurf", appdata_path / "Windsurf" / "User" / "mcp_config.json", "mcp_servers"),
+        ("gemini", home_path / ".gemini" / "settings.json", "mcp_servers"),
+        ("copilot", home_path / ".mcp.json", "mcp_servers"),
+        ("opencode", home_path / ".config" / "opencode" / "opencode.jsonc", "opencode"),
+        ("opencode", home_path / ".config" / "opencode" / "opencode.json", "opencode"),
+        ("opencode", appdata_path / "opencode" / "opencode.jsonc", "opencode"),
+        ("opencode", appdata_path / "opencode" / "opencode.json", "opencode"),
+        ("hermes", home_path / ".hermes" / "config.yaml", "mcp_servers"),
+        ("grokbuild", home_path / ".grok" / "config.toml", "mcp_servers"),
+        ("mcode", home_path / ".minimax" / "mcp.json", "mcp_servers"),
+        ("pi", home_path / ".pi" / "agent" / "mcp.json", "mcp_servers"),
+        ("copilot", cwd_path / ".mcp.json", "mcp_servers"),
+        ("cursor", cwd_path / ".cursor" / "mcp.json", "mcp_servers"),
+        ("vscode", cwd_path / ".vscode" / "mcp.json", "mcp_servers"),
     ]
     seen: set[tuple[str, str]] = set()
     unique: list[tuple[str, Path, str]] = []
     for client, path, mode in entries:
-        key = (client, str(path).lower())
+        key = (client, os.path.normcase(str(path)))
         if key in seen:
             continue
         seen.add(key)
