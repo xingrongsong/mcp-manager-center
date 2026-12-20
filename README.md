@@ -13,6 +13,7 @@ MCP Center 是一个面向 Windows 的本机 MCP 发现、状态检测与管理�
 - 对 `/sse` 端点做只读可达性探测。
 - 读取 Docker MCP Profile 清单，展开查看 Profile 下的子服务。
 - 默认手动刷新，可选 3 秒、5 秒、10 秒、30 秒或 1 分钟自动刷新；支持搜索过滤和脱敏 JSON 报告导出。
+- 主列表中的地址、命令或路径被截断时，悬停可查看完整内容，单击或右键可复制。
 
 ## 管理与安全
 
@@ -41,14 +42,49 @@ MCP Center 是一个面向 Windows 的本机 MCP 发现、状态检测与管理�
 - Docker 子服务依赖本机 `docker mcp` 命令可用；命令不可用不影响其他 MCP 检测。
 - 进程优先通过 Windows 原生快照筛选候选，再读取候选命令行；没有通用运行时的自定义进程会结合已配置的命令文件名进行匹配。
 
-## 使用
+## 启动说明
 
-1. 双击 `MCPCenter.exe`。
-2. 首次扫描通常在一秒内完成；点击“立即检测”可手动刷新。
-3. 点击“管理”选择该 MCP 要启用的 Agent；取消勾选会停用并从对应 Agent 移除，但保留 CC Switch 清单记录。
-4. 点击“配置 MCP”新增 HTTP、SSE 或 stdio MCP，并选择要写入的 Agent。
-5. 点击“详情”查看来源和脱敏配置；在详情页可进入“管理 Agent”或“删除 MCP”。
-6. “删除 MCP”会从全部受管 Agent 和 CC Switch 清单中移除该记录；修改前会自动备份。
-7. 使用“配置来源”查看所有候选扫描位置，使用“导出报告”保存脱敏 JSON 诊断文件。
+### 方式一：直接运行 EXE（推荐）
 
-单文件 EXE 首次启动时会把运行组件解压到系统临时目录，因此首次打开可能比后续启动稍慢，这是 PyInstaller 单文件应用的正常行为。
+1. 进入项目的 `dist` 目录，找到 `MCPCenter.exe`。
+2. 双击 `MCPCenter.exe` 启动程序，无需安装 Python，也不需要管理员权限。
+3. 首次启动时，单文件程序会将运行组件解压到系统临时目录，因此可能比后续启动稍慢，这是 PyInstaller 单文件应用的正常行为。
+4. 如果 Windows 弹出 SmartScreen 提示，请确认文件来源后选择“更多信息 → 仍要运行”。
+
+也可以在 PowerShell 中启动：
+
+```powershell
+.\dist\MCPCenter.exe
+```
+
+### 方式二：从源码启动
+
+环境要求：Windows 10/11、Python 3.11 或更高版本。
+
+在项目根目录执行：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py
+```
+
+以上命令不依赖激活虚拟环境，适合 PowerShell 和命令提示符。启动后主窗口会自动执行首次扫描。
+
+### 重新打包 EXE（可选）
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name MCPCenter --icon assets\app.ico --add-data "assets\app.ico;assets" --paths src main.py
+```
+
+打包完成后，单文件程序位于 `dist\MCPCenter.exe`。
+
+## 使用流程
+
+1. 首次扫描通常在一秒内完成；点击“立即检测”可手动刷新。
+2. 点击“管理”选择该 MCP 要启用的 Agent；取消勾选会停用并从对应 Agent 移除，但保留 CC Switch 清单记录。
+3. 点击“配置 MCP”新增 HTTP、SSE 或 stdio MCP，并选择要写入的 Agent。
+4. 点击“详情”查看来源和脱敏配置；在详情页可进入“管理 Agent”或“删除 MCP”。
+5. “删除 MCP”会从全部受管 Agent 和 CC Switch 清单中移除该记录；修改前会自动备份。
+6. 使用“配置来源”查看所有候选扫描位置，使用“导出报告”保存脱敏 JSON 诊断文件。

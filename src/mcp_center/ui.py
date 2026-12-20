@@ -113,6 +113,96 @@ class PlaceholderEntry(tk.Entry):
         return "" if self._has_placeholder else self.get().strip()
 
 
+class HoverTooltip:
+    def __init__(self, widget: tk.Misc, text_provider: Any, delay: int = 350, wraplength: int = 760) -> None:
+        self.widget = widget
+        self.text_provider = text_provider
+        self.delay = delay
+        self.wraplength = wraplength
+        self._job: str | None = None
+        self._tip: tk.Toplevel | None = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+        widget.bind("<Destroy>", self._destroy, add="+")
+
+    def _schedule(self, _event: tk.Event | None = None) -> None:
+        self._cancel()
+        self._job = self.widget.after(self.delay, self._show)
+
+    def _cancel(self) -> None:
+        if self._job is None:
+            return
+        try:
+            self.widget.after_cancel(self._job)
+        except tk.TclError:
+            pass
+        self._job = None
+
+    def _show(self) -> None:
+        self._job = None
+        if self._tip is not None:
+            return
+        text = self.text_provider()
+        if not text:
+            return
+        tip = tk.Toplevel(self.widget)
+        tip.wm_overrideredirect(True)
+        try:
+            tip.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        frame = tk.Frame(tip, bg="#1F2430", highlightbackground="#3A4354", highlightthickness=1)
+        frame.pack()
+        tk.Label(
+            frame,
+            text=text,
+            bg="#1F2430",
+            fg="#FFFFFF",
+            font=(FONT_MONO, 9),
+            justify="left",
+            wraplength=self.wraplength,
+            padx=10,
+            pady=7,
+        ).pack(anchor="w")
+        tk.Label(
+            frame,
+            text="单击或右键复制完整内容",
+            bg="#1F2430",
+            fg="#A8AFBF",
+            font=(FONT_FAMILY, 8),
+            padx=10,
+        ).pack(anchor="w", pady=(0, 6))
+        tip.update_idletasks()
+        pointer_x = self.widget.winfo_pointerx()
+        pointer_y = self.widget.winfo_pointery()
+        x = pointer_x + 14
+        y = pointer_y + 20
+        width = tip.winfo_reqwidth()
+        height = tip.winfo_reqheight()
+        screen_width = tip.winfo_screenwidth()
+        screen_height = tip.winfo_screenheight()
+        if x + width > screen_width - 8:
+            x = max(8, screen_width - width - 8)
+        if y + height > screen_height - 8:
+            y = max(8, pointer_y - height - 12)
+        tip.geometry(f"+{x}+{y}")
+        self._tip = tip
+
+    def _hide(self, _event: tk.Event | None = None) -> None:
+        self._cancel()
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except tk.TclError:
+                pass
+            self._tip = None
+
+    def _destroy(self, event: tk.Event) -> None:
+        if event.widget is self.widget:
+            self._hide()
+
+
 STATUS_COLORS: dict[str, tuple[str, str]] = {
     "online": (Theme.GREEN, Theme.GREEN_SOFT),
     "running": (Theme.GREEN, Theme.GREEN_SOFT),
@@ -731,9 +821,35 @@ class MCPCenterApp:
             tk.Label(name_line, text="进程发现", bg=row_bg, fg=Theme.MUTED, font=(FONT_FAMILY, 7), padx=6).pack(side="left", padx=(8, 0))
         elif server.origin == "cc_switch_inventory":
             tk.Label(name_line, text="CC Switch 清单", bg=row_bg, fg=Theme.MUTED, font=(FONT_FAMILY, 7), padx=6).pack(side="left", padx=(8, 0))
-        target = truncate_middle(server.display_target or "（未配置地址或命令）", 74)
-        target_label = tk.Label(info, text=target, bg=row_bg, fg=Theme.MUTED, font=(FONT_MONO, 8), anchor="w")
+        full_target = server.display_target
+        target = truncate_middle(full_target or "（未配置地址或命令）", 74)
+        target_label = tk.Label(
+            info,
+            text=target,
+            bg=row_bg,
+            fg=Theme.MUTED,
+            font=(FONT_MONO, 8),
+            anchor="w",
+            cursor="hand2" if full_target else "arrow",
+        )
         target_label.pack(anchor="w", pady=(4, 0), fill="x")
+        if full_target:
+            tooltip = HoverTooltip(target_label, lambda value=full_target: value)
+            target_label._hover_tooltip = tooltip
+
+            def copy_target(_event: tk.Event | None = None) -> None:
+                self._copy_text(row, full_target, f"已复制完整内容：{truncate_middle(full_target, 56)}")
+
+            def show_target_menu(event: tk.Event) -> None:
+                menu = tk.Menu(row, tearoff=0)
+                menu.add_command(label="复制完整内容", command=copy_target)
+                try:
+                    menu.tk_popup(event.x_root, event.y_root)
+                finally:
+                    menu.grab_release()
+
+            target_label.bind("<Button-1>", copy_target)
+            target_label.bind("<Button-3>", show_target_menu)
 
         transport_text, transport_fg, transport_bg = self._transport_style(server)
         transport_label = tk.Label(row, text=transport_text, bg=transport_bg, fg=transport_fg, font=(FONT_FAMILY, 7, "bold"), padx=8, pady=3)
@@ -793,6 +909,8 @@ class MCPCenterApp:
         action.pack(side="left", padx=(5, 0))
 
         def bind_detail(widget: tk.Misc) -> None:
+            if widget is target_label:
+                return
             widget.bind("<Double-Button-1>", lambda _event, item=server: self.show_server_detail(item))
             for child in widget.winfo_children():
                 bind_detail(child)
