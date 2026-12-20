@@ -1,0 +1,54 @@
+# MCP Center
+
+MCP Center 是一个面向 Windows 的本机 MCP 发现、状态检测与管理工具。它复刻 CC Switch 中有用的 MCP 发现、状态检查和客户端配置能力，但**不包含代理切换、供应商切换或网关接管功能**。
+
+## 核心特性
+
+- 扫描 Codex、Claude Code、Claude Desktop、Cursor、VS Code、Windsurf、Gemini CLI、GitHub Copilot、OpenCode、Hermes、Grok、MiniMax Code、Pi 及当前项目目录中的 MCP 配置。
+- 读取 CC Switch 的 `mcp_servers` 清单和启用状态；管理操作会同步更新该清单。
+- 合并不同来源的同名 MCP，展示 Claude、Codex、Gemini、OpenCode、Hermes、Grok、Minimax 和 Pi 的启用状态。
+- 在“管理”窗口为每个 MCP 勾选或取消 Agent，也可以新增 MCP，或从全部受管 Agent 和 CC Switch 清单中彻底删除 MCP。
+- 匹配当前运行进程并显示 PID、内存；也会列出未出现在配置中的运行 MCP 进程。
+- 对 HTTP MCP 执行 `initialize → notifications/initialized → tools/list` 握手，显示在线状态、工具数、协议和延迟。
+- 对 `/sse` 端点做只读可达性探测。
+- 读取 Docker MCP Profile 清单，展开查看 Profile 下的子服务。
+- 默认手动刷新，可选 3 秒、5 秒、10 秒、30 秒或 1 分钟自动刷新；支持搜索过滤和脱敏 JSON 报告导出。
+
+## 管理与安全
+
+- 管理操作只修改 MCP 配置和 CC Switch 清单，不修改 Magpie、系统代理或其他网关。
+- 修改前必须先退出 CC Switch，避免两个程序同时改写同一数据库或客户端配置。
+- 每次修改前自动备份 CC Switch 数据库和受影响的客户端配置，写入失败会回滚；最近 20 次备份保存在 `%USERPROFILE%\.mcp-center\backups`。
+- 支持写入的原生格式包括 Claude Code JSON、Codex TOML、Gemini CLI settings、OpenCode JSON/JSONC、Hermes YAML、Grok Build TOML、MiniMax Code JSON 和 Pi MCP JSON。
+- 未安装或未初始化的 Agent 在管理窗口中不可勾选，不会为不存在的客户端创建目录。
+- 不主动启动 stdio MCP；未运行时只检查配置命令是否存在。
+- 界面详情和导出报告不展示 Token、API Key、Cookie、Authorization Header、环境变量值和敏感命令参数；实际写入客户端和 CC Switch 时必须保留原始配置值。
+- 不发送遥测数据。除对已配置的 HTTP MCP 做状态握手外，不访问其他网络地址。
+- 运行不需要管理员权限；权限不足的进程可能无法显示完整命令行，这不会修改系统状态。
+
+## 检测语义
+
+- **在线**：HTTP MCP 握手并取得工具列表。
+- **运行中**：在进程表中匹配到配置命令或运行中的 MCP 进程。
+- **按需启动**：stdio 命令存在，但当前没有对应进程。
+- **缺少命令**：配置中的命令在当前 `PATH` 或绝对路径中不存在。
+- **需要关注**：离线、握手失败或缺少命令。
+
+## 已知边界
+
+- 不代替客户端执行 OAuth 登录；要求交互式登录的 HTTP MCP 可能显示握手失败。
+- 为避免副作用，不会为检测而拉起 stdio MCP。
+- Docker 子服务依赖本机 `docker mcp` 命令可用；命令不可用不影响其他 MCP 检测。
+- 进程优先通过 Windows 原生快照筛选候选，再读取候选命令行；没有通用运行时的自定义进程会结合已配置的命令文件名进行匹配。
+
+## 使用
+
+1. 双击 `MCPCenter.exe`。
+2. 首次扫描通常在一秒内完成；点击“立即检测”可手动刷新。
+3. 点击“管理”选择该 MCP 要启用的 Agent；取消勾选会停用并从对应 Agent 移除，但保留 CC Switch 清单记录。
+4. 点击“配置 MCP”新增 HTTP、SSE 或 stdio MCP，并选择要写入的 Agent。
+5. 点击“详情”查看来源和脱敏配置；在详情页可进入“管理 Agent”或“删除 MCP”。
+6. “删除 MCP”会从全部受管 Agent 和 CC Switch 清单中移除该记录；修改前会自动备份。
+7. 使用“配置来源”查看所有候选扫描位置，使用“导出报告”保存脱敏 JSON 诊断文件。
+
+单文件 EXE 首次启动时会把运行组件解压到系统临时目录，因此首次打开可能比后续启动稍慢，这是 PyInstaller 单文件应用的正常行为。
