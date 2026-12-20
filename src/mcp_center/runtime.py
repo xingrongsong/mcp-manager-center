@@ -22,16 +22,41 @@ except ImportError:
     psutil = None
 
 from .models import MCPServer, Source, sanitize_command, truncate_middle
+from .platform_support import process_name_key
 
 
-GENERIC_COMMANDS = {"node", "node.exe", "python", "python.exe", "py", "py.exe", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "npx", "npx.cmd", "npm", "npm.cmd", "uvx", "uv", "docker", "docker.exe"}
-GENERIC_ARGUMENTS = {"-y", "--yes", "-m", "--stdio", "stdio", "run", "start", "serve", "server", "gateway", "mcp", "--profile", "--transport"}
-SKIP_PROCESS_NAMES = {"powershell.exe", "pwsh.exe", "cmd.exe", "conhost.exe", "windowsterminal.exe"}
-RUNTIME_PROCESS_NAMES = {
-    "node.exe", "nodejs.exe", "python.exe", "pythonw.exe", "py.exe", "uv.exe", "uvx.exe",
-    "bun.exe", "deno.exe", "java.exe", "javaw.exe", "dotnet.exe", "ruby.exe", "docker.exe",
-    "docker-compose.exe", "server.exe", "gateway.exe",
+GENERIC_COMMANDS = {
+    "node", "nodejs", "python", "python3", "pythonw", "py", "cmd", "powershell", "pwsh",
+    "npx", "npm", "uvx", "uv", "docker", "bun", "deno",
 }
+GENERIC_ARGUMENTS = {"-y", "--yes", "-m", "--stdio", "stdio", "run", "start", "serve", "server", "gateway", "mcp", "--profile", "--transport"}
+SKIP_PROCESS_NAMES = {
+    "powershell", "pwsh", "cmd", "conhost", "windowsterminal",
+    "bash", "zsh", "fish", "sh", "login",
+}
+RUNTIME_PROCESS_NAMES = {
+    "node", "nodejs", "python", "python3", "pythonw", "py", "uv", "uvx",
+    "bun", "deno", "java", "javaw", "dotnet", "ruby", "docker",
+    "docker-compose", "server", "gateway",
+}
+
+
+def _command_key(value: str) -> str:
+    key = process_name_key(value)
+    for suffix in (".cmd", ".bat"):
+        if key.endswith(suffix):
+            return key[: -len(suffix)]
+    return key
+
+
+def _is_generic_command(value: str) -> bool:
+    key = _command_key(value)
+    return key in GENERIC_COMMANDS or re.fullmatch(r"python\d+(?:\.\d+)?", key) is not None
+
+
+def _is_runtime_process(value: str) -> bool:
+    key = process_name_key(value)
+    return key in RUNTIME_PROCESS_NAMES or re.fullmatch(r"python\d+(?:\.\d+)?", key) is not None
 
 
 def _windows_process_names() -> list[tuple[int, str]] | None:
@@ -90,9 +115,9 @@ def scan_processes(servers: list[MCPServer] | None = None) -> list[dict[str, Any
     parent_pid = os.getppid()
     results: list[dict[str, Any]] = []
     configured_names = {
-        Path(server.command).name.lower()
+        process_name_key(server.command)
         for server in (servers or [])
-        if server.command and Path(server.command).name.lower() not in GENERIC_COMMANDS
+        if server.command and not _is_generic_command(server.command)
     }
     entries = _windows_process_names()
     if entries is None:
@@ -104,7 +129,8 @@ def scan_processes(servers: list[MCPServer] | None = None) -> list[dict[str, Any
                 continue
     for pid, name in entries:
         lowered_name = name.lower()
-        if lowered_name not in RUNTIME_PROCESS_NAMES and "mcp" not in lowered_name and lowered_name not in configured_names:
+        name_key = process_name_key(name)
+        if not _is_runtime_process(name_key) and "mcp" not in lowered_name and name_key not in configured_names:
             continue
         try:
             if pid == current_pid:
@@ -116,16 +142,18 @@ def scan_processes(servers: list[MCPServer] | None = None) -> list[dict[str, Any
             joined = " ".join(cmdline).lower()
             own_markers = (
                 "mcpcenter.exe",
+                "mcpcenter",
                 "mcp_center.py",
                 "mcp-center\\src",
                 "mcp-center/src",
                 "mcp-center\\.venv",
                 "mcp-center/.venv",
                 "work\\mcp-center",
+                "work/mcp-center",
             )
             if any(marker in joined for marker in own_markers):
                 continue
-            if pid == parent_pid and name.lower() in SKIP_PROCESS_NAMES and "mcp" in joined:
+            if pid == parent_pid and name_key in SKIP_PROCESS_NAMES and "mcp" in joined:
                 continue
             results.append(
                 {
@@ -155,9 +183,8 @@ def _strip_package_version(value: str) -> str:
 def _server_tokens(server: MCPServer) -> set[str]:
     tokens: set[str] = set()
     command_lower = server.command.lower()
-    base = Path(command_lower).name
     stem = Path(command_lower).stem
-    if stem and stem not in GENERIC_COMMANDS and len(stem) >= 4:
+    if stem and not _is_generic_command(stem) and len(stem) >= 4:
         tokens.add(stem)
     if command_lower and os.path.isabs(command_lower) and len(command_lower) > 8:
         tokens.add(command_lower)
@@ -180,7 +207,7 @@ def _server_tokens(server: MCPServer) -> set[str]:
             if "mcp" in path_name or "server" in path_name or "mcp" in parent_name:
                 tokens.add(path_name)
                 tokens.add(parent_name)
-    return {token for token in tokens if token and token not in GENERIC_COMMANDS and token != "mcp"}
+    return {token for token in tokens if token and not _is_generic_command(token) and token != "mcp"}
 
 
 def _docker_spec(server: MCPServer) -> str:
@@ -238,7 +265,10 @@ def _process_label(process: dict[str, Any]) -> str | None:
                     return name
     for part in process["cmdline"]:
         lowered = part.lower().strip('"')
-        if not lowered.endswith((".js", ".mjs", ".cjs", ".py", ".exe")):
+        if not lowered or lowered.startswith(("-", "http://", "https://")):
+            continue
+        has_separator = "/" in lowered or "\\" in lowered
+        if not has_separator and not lowered.endswith((".js", ".mjs", ".cjs", ".py", ".ts", ".exe", ".sh")):
             continue
         path = Path(lowered)
         stem = path.stem.lower()
@@ -250,7 +280,7 @@ def _process_label(process: dict[str, Any]) -> str | None:
             return parent
         if parts.intersection({"mcp-servers", "mcp_servers"}) and parent and len(parent) >= 3:
             return parent
-    executable = Path(process["name"]).stem.lower()
+    executable = process_name_key(process["name"])
     if "mcp" in executable and executable not in GENERIC_ARGUMENTS:
         return executable
     return None
@@ -261,13 +291,13 @@ def _process_only_servers(processes: list[dict[str, Any]], matched_pids: set[int
     for process in processes:
         if process["pid"] in matched_pids:
             continue
-        name = process["name"].lower()
+        name = process_name_key(process["name"])
         text = process["text"]
         if name in SKIP_PROCESS_NAMES:
             continue
         if "mcp" not in text:
             continue
-        if any(marker in text for marker in ("mcp-inspector", "mcpinspector", "mcpcenter.exe", "mcp_center.py")):
+        if any(marker in text for marker in ("mcp-inspector", "mcpinspector", "mcpcenter", "mcp_center.py", "mcp-center")):
             continue
         label = _process_label(process)
         if not label:

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import queue
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -24,6 +26,7 @@ from .models import (
     truncate_middle,
 )
 from .runtime import detect_servers
+from .platform_support import build_open_command
 
 
 class Theme:
@@ -48,8 +51,35 @@ class Theme:
     GRAY_SOFT = "#F0F2F6"
 
 
-FONT_FAMILY = "Microsoft YaHei UI"
-FONT_MONO = "Cascadia Mono"
+if sys.platform.startswith("win"):
+    FONT_FAMILY = "Microsoft YaHei UI"
+    FONT_MONO = "Cascadia Mono"
+elif sys.platform == "darwin":
+    FONT_FAMILY = "PingFang SC"
+    FONT_MONO = "Menlo"
+else:
+    FONT_FAMILY = "Noto Sans CJK SC"
+    FONT_MONO = "DejaVu Sans Mono"
+
+
+def configure_fonts(root: tk.Tk) -> None:
+    global FONT_FAMILY, FONT_MONO
+    import tkinter.font as tkfont
+
+    available = set(tkfont.families(root))
+    if sys.platform.startswith("win"):
+        families = ("Microsoft YaHei UI", "Segoe UI", "Arial")
+        monospace = ("Cascadia Mono", "Consolas", "Courier New")
+    elif sys.platform == "darwin":
+        families = ("PingFang SC", "Hiragino Sans GB", "Helvetica Neue")
+        monospace = ("Menlo", "SF Mono", "Monaco")
+    else:
+        families = ("Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "DejaVu Sans")
+        monospace = ("DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono")
+    default_family = tkfont.nametofont("TkDefaultFont", root=root).actual("family")
+    default_mono = tkfont.nametofont("TkFixedFont", root=root).actual("family")
+    FONT_FAMILY = next((name for name in families if name in available), default_family)
+    FONT_MONO = next((name for name in monospace if name in available), default_mono)
 
 
 def rounded_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float, radius: float, **kwargs: Any) -> int:
@@ -82,9 +112,18 @@ def open_path(path: str) -> None:
     if not path:
         return
     target = Path(path)
-    if target.is_file():
-        subprocess.Popen(["explorer", "/select,", str(target)])
-    elif target.is_dir():
+    if not target.exists():
+        return
+    opener = None
+    if not sys.platform.startswith(("win", "darwin")):
+        opener = shutil.which("xdg-open") or shutil.which("gio")
+    command = build_open_command(target, opener=opener)
+    if command:
+        try:
+            subprocess.Popen(command)
+        except OSError:
+            pass
+    elif sys.platform.startswith("win") and target.is_dir():
         os.startfile(str(target))
 
 
@@ -222,9 +261,14 @@ class MCPCenterApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("MCP Center · 本地发现与实时检测")
-        self.root.geometry("1420x850")
-        self.root.minsize(1180, 720)
         self.root.configure(bg=Theme.BG)
+        configure_fonts(self.root)
+        screen_width = max(1024, self.root.winfo_screenwidth())
+        screen_height = max(720, self.root.winfo_screenheight())
+        width = min(1420, max(1000, screen_width - 80))
+        height = min(850, max(640, screen_height - 120))
+        self.root.geometry(f"{width}x{height}")
+        self.root.minsize(min(1180, width), min(720, height))
         icon = resource_path("assets/app.ico")
         if icon.exists():
             try:
@@ -239,6 +283,9 @@ class MCPCenterApp:
         self.closing = False
         self.auto_job: str | None = None
         self.current_refresh_manual = False
+        self._refresh_results: queue.Queue[
+            tuple[DiscoveryResult | None, list[MCPServer] | None, str | None]
+        ] = queue.Queue()
         self.current_nav = "overview"
         self.filter_mode = "all"
         self.search_var = tk.StringVar()
@@ -247,6 +294,7 @@ class MCPCenterApp:
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(120, self.start_refresh)
+        self._poll_refresh_results()
         self._schedule_auto()
 
     def _build_ui(self) -> None:
@@ -514,8 +562,19 @@ class MCPCenterApp:
             error = None
         if self.closing:
             return
+        self._refresh_results.put((result, servers, error))
+
+    def _poll_refresh_results(self) -> None:
+        if self.closing:
+            return
+        while True:
+            try:
+                result, servers, error = self._refresh_results.get_nowait()
+            except queue.Empty:
+                break
+            self._refresh_done(result, servers, error)
         try:
-            self.root.after(0, self._refresh_done, result, servers, error)
+            self.root.after(50, self._poll_refresh_results)
         except tk.TclError:
             pass
 

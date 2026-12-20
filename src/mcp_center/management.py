@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import threading
 import uuid
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ import yaml
 
 from .discovery import _strip_jsonc
 from .models import BASE_CLIENTS, CLIENT_LABELS, MCPServer
+from .platform_support import config_dir, process_name_key
 
 
 AGENT_FLAGS: dict[str, str] = {
@@ -83,11 +85,14 @@ def _write_atomic(path: Path, text: str, bom: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     encoding = "utf-8-sig" if bom else "utf-8"
+    existing_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() and os.name != "nt" else None
     try:
         with temporary.open("w", encoding=encoding, newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        if existing_mode is not None:
+            os.chmod(temporary, existing_mode)
         os.replace(temporary, path)
     finally:
         if temporary.exists():
@@ -166,8 +171,7 @@ def _connection_spec(spec: dict[str, Any]) -> dict[str, Any]:
 class MCPManager:
     def __init__(self, home: Path | None = None, appdata: Path | None = None, check_cc_switch: bool = True) -> None:
         self.home = (home or Path.home()).resolve()
-        default_appdata = self.home / "AppData" / "Roaming"
-        self.appdata = (appdata or Path(os.environ.get("APPDATA") or default_appdata)).resolve()
+        self.appdata = (appdata or config_dir(self.home)).resolve()
         self.check_cc_switch = check_cc_switch
         self.cc_switch_db = self.home / ".cc-switch" / "cc-switch.db"
         self.backup_root = self.home / ".mcp-center" / "backups"
@@ -183,6 +187,7 @@ class MCPManager:
             candidates = [
                 self.home / ".config" / "opencode" / "opencode.jsonc",
                 self.home / ".config" / "opencode" / "opencode.json",
+                self.appdata / "opencode" / "opencode.jsonc",
                 self.appdata / "opencode" / "opencode.json",
             ]
             for candidate in candidates:
@@ -217,7 +222,7 @@ class MCPManager:
             import psutil
 
             for process in psutil.process_iter(["name"]):
-                if str(process.info.get("name") or "").lower() == "cc-switch.exe":
+                if process_name_key(str(process.info.get("name") or "")) in {"cc-switch", "cc switch"}:
                     raise ManagementError("CC Switch 正在运行。请先退出 CC Switch，再修改 MCP，避免数据库和配置文件互相覆盖。")
         except ManagementError:
             raise

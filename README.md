@@ -1,6 +1,6 @@
 # MCP Center
 
-MCP Center 是一个面向 Windows 的本机 MCP 发现、状态检测与管理工具。它复刻 CC Switch 中有用的 MCP 发现、状态检查和客户端配置能力，但**不包含代理切换、供应商切换或网关接管功能**。
+MCP Center 是一个面向 Windows、macOS 和 Linux 的本机 MCP 发现、状态检测与管理工具。它复刻 CC Switch 中有用的 MCP 发现、状态检查和客户端配置能力，但**不包含代理切换、供应商切换或网关接管功能**。
 
 ## 核心特性
 
@@ -19,7 +19,7 @@ MCP Center 是一个面向 Windows 的本机 MCP 发现、状态检测与管理�
 
 - 管理操作只修改 MCP 配置和 CC Switch 清单，不修改 Magpie、系统代理或其他网关。
 - 修改前必须先退出 CC Switch，避免两个程序同时改写同一数据库或客户端配置。
-- 每次修改前自动备份 CC Switch 数据库和受影响的客户端配置，写入失败会回滚；最近 20 次备份保存在 `%USERPROFILE%\.mcp-center\backups`。
+- 每次修改前自动备份 CC Switch 数据库和受影响的客户端配置，写入失败会回滚；最近 20 次备份保存在 `~/.mcp-center/backups`（Windows 对应用户目录下的 `.mcp-center\backups`）。
 - 支持写入的原生格式包括 Claude Code JSON、Codex TOML、Gemini CLI settings、OpenCode JSON/JSONC、Hermes YAML、Grok Build TOML、MiniMax Code JSON 和 Pi MCP JSON。
 - 未安装或未初始化的 Agent 在管理窗口中不可勾选，不会为不存在的客户端创建目录。
 - 不主动启动 stdio MCP；未运行时只检查配置命令是否存在。
@@ -40,11 +40,13 @@ MCP Center 是一个面向 Windows 的本机 MCP 发现、状态检测与管理�
 - 不代替客户端执行 OAuth 登录；要求交互式登录的 HTTP MCP 可能显示握手失败。
 - 为避免副作用，不会为检测而拉起 stdio MCP。
 - Docker 子服务依赖本机 `docker mcp` 命令可用；命令不可用不影响其他 MCP 检测。
-- 进程优先通过 Windows 原生快照筛选候选，再读取候选命令行；没有通用运行时的自定义进程会结合已配置的命令文件名进行匹配。
+- Windows 优先通过原生进程快照筛选候选，macOS 和 Linux 使用 psutil 读取进程；没有通用运行时的自定义进程会结合已配置的命令文件名进行匹配。
 
 ## 启动说明
 
-### 方式一：直接运行 EXE（推荐）
+### 方式一：直接运行已打包程序（推荐）
+
+Windows 发布产物为单文件 `MCPCenter.exe`：
 
 1. 进入项目的 `dist` 目录，找到 `MCPCenter.exe`。
 2. 双击 `MCPCenter.exe` 启动程序，无需安装 Python，也不需要管理员权限。
@@ -57,11 +59,48 @@ MCP Center 是一个面向 Windows 的本机 MCP 发现、状态检测与管理�
 .\dist\MCPCenter.exe
 ```
 
+macOS 和 Linux 的 PyInstaller 产物必须在对应系统上构建。Linux 构建完成后可执行：
+
+```bash
+chmod +x ./dist/MCPCenter
+./dist/MCPCenter
+```
+
+macOS 使用 `--windowed` 构建后，可打开生成的 `.app` 应用包：
+
+```bash
+open dist/MCPCenter.app
+```
+
 ### 方式二：从源码启动
 
-环境要求：Windows 10/11、Python 3.11 或更高版本。
+环境要求：Windows 10/11、macOS 或 Linux，Python 3.11 或更高版本，并确保 Python 自带 Tkinter：
 
-在项目根目录执行：
+```bash
+python3 -c "import tkinter"
+```
+
+Debian/Ubuntu 如果缺少 Tkinter，可先安装系统组件：
+
+```bash
+sudo apt install python3 python3-venv python3-tk
+```
+
+如果界面中文显示为方框，可安装 Noto 中文字体：
+
+```bash
+sudo apt install fonts-noto-cjk
+```
+
+macOS 和 Linux 在项目根目录执行：
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py
+```
+
+Windows 在项目根目录执行：
 
 ```powershell
 python -m venv .venv
@@ -69,16 +108,32 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-以上命令不依赖激活虚拟环境，适合 PowerShell 和命令提示符。启动后主窗口会自动执行首次扫描。
+以上命令不依赖激活虚拟环境。启动后主窗口会自动执行首次扫描，并读取当前系统对应的客户端配置目录。
 
-### 重新打包 EXE（可选）
+### 重新打包（可选）
+
+Windows 打包命令：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name MCPCenter --icon assets\app.ico --add-data "assets\app.ico;assets" --paths src main.py
 ```
 
-打包完成后，单文件程序位于 `dist\MCPCenter.exe`。
+Linux 打包命令（`--add-data` 使用冒号分隔源路径和目标路径）：
+
+```bash
+.venv/bin/python -m pip install pyinstaller
+.venv/bin/python -m PyInstaller --noconfirm --clean --onefile --windowed --name MCPCenter --add-data "assets/app.ico:assets" --paths src main.py
+```
+
+macOS 使用 `--onedir --windowed` 生成标准 `.app` 应用包：
+
+```bash
+.venv/bin/python -m pip install pyinstaller
+.venv/bin/python -m PyInstaller --noconfirm --clean --onedir --windowed --name MCPCenter --add-data "assets/app.ico:assets" --paths src main.py
+```
+
+打包完成后，Windows 产物位于 `dist\MCPCenter.exe`，Linux 产物为 `dist/MCPCenter`，macOS 产物为 `dist/MCPCenter.app`。PyInstaller 不支持跨平台交叉打包，请分别在目标系统上执行对应命令。
 
 ## 使用流程
 
