@@ -178,6 +178,8 @@ class MCPServer:
     last_checked: datetime | None = None
     docker_servers: list[dict[str, Any]] = field(default_factory=list)
     process_command: str = ""
+    wrapper_children: list[str] = field(default_factory=list)
+    wrapped_by: list[str] = field(default_factory=list)
 
     @property
     def display_transport(self) -> str:

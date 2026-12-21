@@ -629,6 +629,121 @@ def _apply_probe(server: MCPServer, result: dict[str, Any], old_detail: str = ""
     server.last_checked = datetime.now()
 
 
+def _local_http_port(url: str) -> int | None:
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https"):
+            return None
+        host = (parts.hostname or "").lower()
+        if host not in {"127.0.0.1", "localhost", "::1", "0.0.0.0", "::"}:
+            return None
+        return parts.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
+def _listening_pids_by_port(ports: set[int]) -> dict[int, set[int]]:
+    result: dict[int, set[int]] = {port: set() for port in ports}
+    if not result or psutil is None:
+        return result
+    try:
+        connections = psutil.net_connections(kind="inet")
+    except (psutil.Error, OSError):
+        return result
+    for connection in connections:
+        try:
+            if connection.status != psutil.CONN_LISTEN or not connection.pid or not connection.laddr:
+                continue
+            port = int(connection.laddr.port)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if port in result:
+            result[port].add(int(connection.pid))
+    return result
+
+
+def _descendant_pids(pid: int) -> set[int]:
+    if psutil is None:
+        return set()
+    try:
+        return {int(child.pid) for child in psutil.Process(pid).children(recursive=True)}
+    except (psutil.Error, OSError):
+        return set()
+
+
+def _memory_mb_by_pid(pids: set[int]) -> dict[int, float]:
+    result: dict[int, float] = {}
+    if psutil is None:
+        return result
+    for pid in pids:
+        try:
+            memory = psutil.Process(pid).memory_info()
+            result[pid] = round(float(memory.rss) / 1024 / 1024, 1)
+        except (psutil.Error, OSError):
+            continue
+    return result
+
+
+def _apply_wrapper_relations(
+    servers: list[MCPServer],
+    listening_by_port: dict[int, set[int]],
+    descendants_by_pid: dict[int, set[int]],
+    memory_by_pid: dict[int, float] | None = None,
+) -> None:
+    for server in servers:
+        server.wrapper_children = []
+        server.wrapped_by = []
+
+    for wrapper in servers:
+        if wrapper.transport not in ("http", "sse"):
+            continue
+        port = _local_http_port(wrapper.url)
+        if port is None:
+            continue
+        wrapper_pids = sorted(listening_by_port.get(port, set()))
+        if not wrapper_pids:
+            continue
+        wrapper.pids = wrapper_pids
+        if memory_by_pid:
+            total_memory = sum(memory_by_pid.get(pid, 0.0) for pid in wrapper_pids)
+            if total_memory:
+                wrapper.memory_mb = round(total_memory, 1)
+        descendants: set[int] = set()
+        for pid in wrapper_pids:
+            descendants.update(descendants_by_pid.get(pid, set()))
+        if not descendants:
+            continue
+        for child in servers:
+            if child is wrapper or child.transport != "stdio":
+                continue
+            if not descendants.intersection(child.pids):
+                continue
+            if child.name not in wrapper.wrapper_children:
+                wrapper.wrapper_children.append(child.name)
+            if wrapper.name not in child.wrapped_by:
+                child.wrapped_by.append(wrapper.name)
+
+
+def _link_http_wrappers(servers: list[MCPServer]) -> None:
+    ports = {
+        port
+        for server in servers
+        if server.transport in ("http", "sse")
+        for port in [_local_http_port(server.url)]
+        if port is not None
+    }
+    listening_by_port = _listening_pids_by_port(ports)
+    listener_pids = {
+        pid
+        for pids in listening_by_port.values()
+        for pid in pids
+    }
+    descendants_by_pid = {pid: _descendant_pids(pid) for pid in listener_pids}
+    memory_by_pid = _memory_mb_by_pid(listener_pids)
+    _apply_wrapper_relations(servers, listening_by_port, descendants_by_pid, memory_by_pid)
+
+
 def detect_servers(servers: list[MCPServer], include_processes: bool = True) -> list[MCPServer]:
     processes = scan_processes(servers)
     matched_pids: set[int] = set()
@@ -718,5 +833,6 @@ def detect_servers(servers: list[MCPServer], include_processes: bool = True) -> 
                 extra.detail = f"{extra.detail}；PID {', '.join(str(pid) for pid in extra.pids[:6])}"
                 servers.append(extra)
 
+    _link_http_wrappers(servers)
     servers.sort(key=lambda item: (item.origin == "process", item.name.lower()))
     return servers
