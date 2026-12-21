@@ -9,6 +9,7 @@ MCP Center 是一个面向 Windows、macOS 和 Linux 的本机 MCP 发现、状�
 - 合并不同来源的同名 MCP，展示 Claude、Codex、Gemini、OpenCode、Hermes、Grok、Minimax 和 Pi 的启用状态。
 - 在“管理”窗口为每个 MCP 勾选或取消 Agent，也可以新增 MCP，或从全部受管 Agent 和 CC Switch 清单中彻底删除 MCP。
 - 匹配当前运行进程并显示 PID、内存；也会列出未出现在配置中的运行 MCP 进程。
+- 识别“本地 HTTP MCP 入口 → 被它拉起的 stdio MCP 子进程”的封装关系；没有 HTTP 封装时仍按独立进程展示。
 - 对 HTTP MCP 执行 `initialize → notifications/initialized → tools/list` 握手，显示在线状态、工具数、协议和延迟。
 - 对 `/sse` 端点做只读可达性探测。
 - 读取 Docker MCP Profile 清单，展开查看 Profile 下的子服务。

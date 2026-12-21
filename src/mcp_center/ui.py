@@ -341,7 +341,6 @@ class MCPCenterApp:
         self.nav_buttons: dict[str, tk.Button] = {}
         nav_items = [
             ("overview", "▦    MCP 总览"),
-            ("processes", "◉    运行进程"),
             ("sources", "⌘    配置来源"),
             ("about", "ⓘ    关于工具"),
         ]
@@ -669,12 +668,6 @@ class MCPCenterApp:
             self._update_nav_style()
             self._update_filter_style()
             self._render_rows()
-        elif key == "processes":
-            self.current_nav = "processes"
-            self.filter_mode = "process"
-            self._update_nav_style()
-            self._update_filter_style()
-            self._render_rows()
         elif key == "sources":
             self.show_sources_dialog()
         elif key == "about":
@@ -684,8 +677,6 @@ class MCPCenterApp:
         query = self.search_entry.value().strip().lower()
         results: list[MCPServer] = []
         for server in self.servers:
-            if self.filter_mode == "process" and server.origin != "process":
-                continue
             if self.filter_mode == "online" and server.status not in ("online", "running"):
                 continue
             if self.filter_mode == "issue" and server.status not in ("offline", "degraded", "missing"):
@@ -705,6 +696,8 @@ class MCPCenterApp:
                         server.detail,
                         " ".join(CLIENT_LABELS.get(client, client) for client in server.presence),
                         " ".join(server.source_paths),
+                        " ".join(server.wrapper_children),
+                        " ".join(server.wrapped_by),
                     ]
                 ).lower()
                 if query not in haystack:
@@ -786,6 +779,8 @@ class MCPCenterApp:
                     server.error,
                     server.detail,
                     server.process_command,
+                    tuple(server.wrapper_children),
+                    tuple(server.wrapped_by),
                     tuple(
                         (
                             entry.get("name"),
@@ -876,10 +871,15 @@ class MCPCenterApp:
         name_line = tk.Frame(info, bg=row_bg)
         name_line.pack(anchor="w", fill="x")
         tk.Label(name_line, text=server.name, bg=row_bg, fg=Theme.TEXT, font=(FONT_FAMILY, 10, "bold")).pack(side="left")
-        if server.origin == "process":
+        if server.wrapped_by:
+            wrapper_label = "、".join(server.wrapped_by)
+            tk.Label(name_line, text=f"由 {wrapper_label} 封装", bg=Theme.BLUE_SOFT, fg=Theme.BLUE, font=(FONT_FAMILY, 7, "bold"), padx=6, pady=1).pack(side="left", padx=(8, 0))
+        elif server.origin == "process":
             tk.Label(name_line, text="进程发现", bg=row_bg, fg=Theme.MUTED, font=(FONT_FAMILY, 7), padx=6).pack(side="left", padx=(8, 0))
         elif server.origin == "cc_switch_inventory":
             tk.Label(name_line, text="CC Switch 清单", bg=row_bg, fg=Theme.MUTED, font=(FONT_FAMILY, 7), padx=6).pack(side="left", padx=(8, 0))
+        if server.wrapper_children:
+            tk.Label(name_line, text=f"HTTP 封装 {len(server.wrapper_children)} 个 MCP", bg=Theme.BLUE_SOFT, fg=Theme.BLUE, font=(FONT_FAMILY, 7, "bold"), padx=6, pady=1).pack(side="left", padx=(8, 0))
         full_target = server.display_target
         target = truncate_middle(full_target or "（未配置地址或命令）", 74)
         target_label = tk.Label(
@@ -1038,6 +1038,12 @@ class MCPCenterApp:
         self._add_info_tile(parent, 3, 1, "内存", memory)
         note_box = tk.Frame(parent, bg=Theme.CARD)
         note_box.grid(row=4, column=0, columnspan=2, sticky="ew", padx=14, pady=(8, 4))
+        if server.wrapper_children:
+            tk.Label(note_box, text="服务关系", bg=Theme.CARD, fg=Theme.MUTED, font=(FONT_FAMILY, 8, "bold")).pack(anchor="w")
+            tk.Label(note_box, text=f"本地 HTTP 入口，封装 stdio MCP：{', '.join(server.wrapper_children)}。Agent 调用此 HTTP 地址时，由被封装的子 MCP 执行。", bg=Theme.CARD, fg=Theme.TEXT, font=(FONT_FAMILY, 9), wraplength=780, justify="left").pack(anchor="w", pady=(2, 8))
+        if server.wrapped_by:
+            tk.Label(note_box, text="服务关系", bg=Theme.CARD, fg=Theme.MUTED, font=(FONT_FAMILY, 8, "bold")).pack(anchor="w")
+            tk.Label(note_box, text=f"由本地 HTTP 入口 {'、'.join(server.wrapped_by)} 封装。Agent 应连接该 HTTP 入口，而不是直接启动这个 stdio 进程。", bg=Theme.CARD, fg=Theme.TEXT, font=(FONT_FAMILY, 9), wraplength=780, justify="left").pack(anchor="w", pady=(2, 8))
         if server.error:
             tk.Label(note_box, text="错误信息", bg=Theme.CARD, fg=Theme.RED, font=(FONT_FAMILY, 9, "bold")).pack(anchor="w")
             tk.Label(note_box, text=server.error, bg=Theme.CARD, fg=Theme.RED, font=(FONT_FAMILY, 9), wraplength=780, justify="left").pack(anchor="w", pady=(2, 8))
@@ -1150,6 +1156,10 @@ class MCPCenterApp:
                 {"name": entry.get("name"), "tools": entry.get("tools"), "profile": entry.get("profile")}
                 for entry in server.docker_servers
             ]
+        if server.wrapper_children:
+            payload["wrapper_children"] = list(server.wrapper_children)
+        if server.wrapped_by:
+            payload["wrapped_by"] = list(server.wrapped_by)
         text.insert("1.0", json.dumps(payload, ensure_ascii=False, indent=2))
         text.configure(state="disabled")
 
@@ -1546,6 +1556,10 @@ class MCPCenterApp:
                     }
                     for item in server.docker_servers
                 ]
+            if server.wrapper_children:
+                entry["wrapper_children"] = list(server.wrapper_children)
+            if server.wrapped_by:
+                entry["wrapped_by"] = list(server.wrapped_by)
             entry["sources"] = [
                 {
                     "client": source.client,
